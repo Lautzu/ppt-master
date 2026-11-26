@@ -22,39 +22,19 @@ Dependencies:
 from __future__ import annotations
 
 import argparse
-import base64
 import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 from console_encoding import configure_utf8_stdio
+from powerpoint_automation import PS_ATTACH, PS_PRELUDE, PS_RELEASE, run_powershell
 
 configure_utf8_stdio()
 
 
-_CHECK_SCRIPT = r"""
-$ErrorActionPreference = "Stop"
-$ProgressPreference = "SilentlyContinue"
-$powerPoint = $null
-$ownsApplication = $false
-
+_CHECK_SCRIPT = PS_PRELUDE + r"""
 try {
-    try {
-        $powerPoint = [Runtime.InteropServices.Marshal]::GetActiveObject(
-            "PowerPoint.Application"
-        )
-    }
-    catch {
-        $powerPoint = New-Object -ComObject PowerPoint.Application
-        $ownsApplication = $true
-    }
-
-    $version = [version]$powerPoint.Version
-    if ($version.Major -lt 16) {
-        throw "PowerPoint $version is older than the supported Office 2016 baseline."
-    }
+""" + PS_ATTACH + r"""
     [Console]::Out.WriteLine(
         "PowerPoint video export available (version {0})." -f $version
     )
@@ -66,26 +46,12 @@ catch {
     exit 1
 }
 finally {
-    if ($null -ne $powerPoint) {
-        if ($ownsApplication) {
-            try { $powerPoint.Quit() } catch {}
-        }
-        try {
-            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject(
-                $powerPoint
-            )
-        }
-        catch {}
-    }
-    [GC]::Collect()
-    [GC]::WaitForPendingFinalizers()
+""" + PS_RELEASE + r"""
 }
 """
 
 
-_EXPORT_SCRIPT = r"""
-$ErrorActionPreference = "Stop"
-$ProgressPreference = "SilentlyContinue"
+_EXPORT_SCRIPT = PS_PRELUDE + r"""
 $inputPath = [Environment]::GetEnvironmentVariable("PPT_MASTER_VIDEO_INPUT")
 $outputPath = [Environment]::GetEnvironmentVariable("PPT_MASTER_VIDEO_OUTPUT")
 $resolution = [int][Environment]::GetEnvironmentVariable(
@@ -102,26 +68,8 @@ $timeoutSeconds = [int][Environment]::GetEnvironmentVariable(
     "PPT_MASTER_VIDEO_TIMEOUT"
 )
 
-$powerPoint = $null
-$presentation = $null
-$ownsApplication = $false
-
 try {
-    try {
-        $powerPoint = [Runtime.InteropServices.Marshal]::GetActiveObject(
-            "PowerPoint.Application"
-        )
-    }
-    catch {
-        $powerPoint = New-Object -ComObject PowerPoint.Application
-        $ownsApplication = $true
-    }
-
-    $version = [version]$powerPoint.Version
-    if ($version.Major -lt 16) {
-        throw "PowerPoint $version is older than the supported Office 2016 baseline."
-    }
-
+""" + PS_ATTACH + r"""
     # ReadOnly=-1, Untitled=0, WithWindow=0.
     $presentation = $powerPoint.Presentations.Open($inputPath, -1, 0, 0)
     $startMessage = "PowerPoint video export started: {0}p, {1} fps." -f @(
@@ -177,28 +125,7 @@ catch {
     exit 1
 }
 finally {
-    if ($null -ne $presentation) {
-        try { $presentation.Close() } catch {}
-        try {
-            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject(
-                $presentation
-            )
-        }
-        catch {}
-    }
-    if ($null -ne $powerPoint) {
-        if ($ownsApplication) {
-            try { $powerPoint.Quit() } catch {}
-        }
-        try {
-            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject(
-                $powerPoint
-            )
-        }
-        catch {}
-    }
-    [GC]::Collect()
-    [GC]::WaitForPendingFinalizers()
+""" + PS_RELEASE + r"""
 }
 """
 
@@ -260,50 +187,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _find_powershell() -> str | None:
-    """Return the local Windows PowerShell executable."""
-    return shutil.which("powershell.exe") or shutil.which("powershell")
-
-
-def _run_powershell(script: str, *, env: dict[str, str], timeout: int) -> int:
-    """Run an encoded PowerShell automation script."""
-    executable = _find_powershell()
-    if executable is None:
-        print(
-            "PowerPoint video export requires Windows PowerShell. "
-            "Install or restore powershell.exe, then retry.",
-            file=sys.stderr,
-        )
-        return 1
-
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    try:
-        completed = subprocess.run(
-            [
-                executable,
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-STA",
-                "-OutputFormat",
-                "Text",
-                "-EncodedCommand",
-                encoded,
-            ],
-            check=False,
-            env=env,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        print(
-            "PowerPoint automation exceeded the command timeout. "
-            "Close any PowerPoint dialog and retry.",
-            file=sys.stderr,
-        )
-        return 1
-    return completed.returncode
-
-
 def _validate_positive(
     parser: argparse.ArgumentParser,
     *,
@@ -329,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.check:
-        return _run_powershell(
+        return run_powershell(
             _CHECK_SCRIPT,
             env=os.environ.copy(),
             timeout=60,
@@ -396,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
             "PPT_MASTER_VIDEO_TIMEOUT": str(args.timeout),
         }
     )
-    return _run_powershell(
+    return run_powershell(
         _EXPORT_SCRIPT,
         env=env,
         timeout=args.timeout + 60,

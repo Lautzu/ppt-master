@@ -1149,6 +1149,19 @@ python3 scripts/visual_review.py <project_path> [--pages <token> ...] [--server-
 - Renders are serialized by `<project>/.preview/.render.lock`, so concurrent invocation is safe.
 - Exit codes: `0` all requested pages rendered; `2` live-preview server unreachable or serving a different project; `3` playwright/chromium missing or unable to launch; `4` page-level render failure (details on stderr, partial output on disk).
 
+## `render_slides.py`
+
+Renders an exported PPTX through Windows PowerPoint, one PNG per slide, for the post-export inspection in Quick §4 and Default Step 7.3. Unlike `visual_review.py` it shows the delivered package: PowerPoint text layout, the fonts installed on this machine, and native shapes.
+
+```bash
+python3 scripts/render_slides.py <pptx> [-o <dir>] [--width 1920] [--timeout 600] [--force]
+```
+
+- Writes `slide_01.png`, `slide_02.png`, … to `<pptx_dir>/<pptx_stem>_slides/` by default and prints each path to stdout; height follows the slide ratio.
+- An output folder that already holds `slide_*.png` needs `--force`, which removes those files first.
+- Attaches to a running PowerPoint and leaves it open; otherwise starts its own windowless copy and stops it after the render. Opening and cleanup live in [`powerpoint_automation.py`](../powerpoint_automation.py), shared with `powerpoint_video.py`.
+- Exit codes: `0` every slide rendered; `1` not Windows, missing input, existing PNGs without `--force`, PowerPoint older than 2016, or a render failure (details on stderr).
+
 ## `total_md_split.py`
 
 Split `total.md` into per-slide note files.
