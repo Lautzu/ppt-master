@@ -1406,8 +1406,9 @@ class SVGQualityChecker:
                 # 3. Check font-size values
                 svg_contracts.check_font_size_values(content, result)
 
-                # 4. Check fonts
+                # 4. Check fonts and weights PowerPoint cannot carry
                 self._check_fonts(content, result)
+                self._check_font_weights(content, result)
 
                 # 5. Check text wrapping methods
                 self._check_text_elements(content, root, result)
@@ -3087,6 +3088,43 @@ class SVGQualityChecker:
                     f"({', '.join(unsafe)}): {font_family}"
                 )
                 break
+
+    _WEIGHT_FACE_NAMES = {
+        '100': 'Thin',
+        '200': 'ExtraLight',
+        '300': 'Light',
+        '500': 'Medium',
+        '600': 'SemiBold',
+        '800': 'ExtraBold',
+        '900': 'Black',
+    }
+
+    def _check_font_weights(self, content: str, result: Dict):
+        """Warn when a numeric weight collapses to PowerPoint regular or bold.
+
+        DrawingML runs carry only ``b="0|1"``, so 100-500 export as regular and
+        600-900 as bold (svg-contract.md text-property table). A weight face
+        that the target installs under its own family name keeps the weight.
+        """
+        if _parse_project_font_weight is None:
+            return
+        collapsed: Dict[str, str] = {}
+        for raw in self._svg_property_values(content, 'font-weight'):
+            try:
+                parsed = _parse_project_font_weight(raw)
+            except ValueError:
+                continue  # the property grammar check reports invalid values
+            face = self._WEIGHT_FACE_NAMES.get(parsed.canonical)
+            if face:
+                collapsed[parsed.canonical] = 'bold' if parsed.value else 'regular'
+        for weight, exported in sorted(collapsed.items()):
+            face = self._WEIGHT_FACE_NAMES[weight]
+            result['warnings'].append(
+                f"font-weight {weight} exports to PPTX as {exported}: PowerPoint runs "
+                "carry only regular or bold. To keep the weight, set font-family to "
+                f'the weight\'s own face (e.g. "<Family> {face}") at normal weight, '
+                "when the delivery target installs that face"
+            )
 
     @staticmethod
     def _font_family_values(content: str) -> List[str]:

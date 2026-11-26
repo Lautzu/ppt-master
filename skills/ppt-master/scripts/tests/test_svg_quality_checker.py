@@ -509,3 +509,28 @@ class ForbiddenAttributeTests(unittest.TestCase):
         self.assertTrue(self._errors('<g class="a"/>'))
         self.assertTrue(self._errors('<rect onclick="x()"/>'))
         self.assertTrue(self._errors("<style>@import url(theme.css);</style>"))
+
+
+class FontWeightCollapseTests(unittest.TestCase):
+    def _warnings(self, content: str) -> list[str]:
+        result = _empty_result()
+        SVGQualityChecker()._check_font_weights(content, result)
+        return result['warnings']
+
+    def test_semibold_weight_warns_that_it_exports_as_bold(self) -> None:
+        warnings = self._warnings('<g font-weight="600"><text>Title</text></g>')
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('font-weight 600 exports to PPTX as bold', warnings[0])
+        self.assertIn('SemiBold', warnings[0])
+
+    def test_medium_alias_warns_that_it_exports_as_regular(self) -> None:
+        warnings = self._warnings('<text style="font-weight:medium">Lead</text>')
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('font-weight 500 exports to PPTX as regular', warnings[0])
+
+    def test_weights_powerpoint_carries_do_not_warn(self) -> None:
+        content = (
+            '<text font-weight="normal">a</text><text font-weight="bold">b</text>'
+            '<text font-weight="400">c</text><text font-weight="700">d</text>'
+        )
+        self.assertEqual(self._warnings(content), [])
